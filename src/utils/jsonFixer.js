@@ -1,4 +1,4 @@
-﻿export function fixAndFormatJson(rawInput) {
+export function fixAndFormatJson(rawInput) {
   if (!rawInput || !rawInput.trim()) {
     return { ok: true, output: '', fixes: [], error: null };
   }
@@ -6,39 +6,40 @@
   let text = rawInput.trim();
   const fixes = [];
 
-  // 1. Direct parse check
   try {
     const parsed = JSON.parse(text);
-    return { ok: true, output: JSON.stringify(parsed, null, 2), fixes: ['Valid JSON formatted'], error: null };
+    return { ok: true, output: JSON.stringify(parsed, null, 2), fixes: ['Formatted'], error: null };
   } catch {
-    // Continue to auto-fix
+    // Continue to auto-repair
   }
 
-  // 2. Replace smart quotes with straight quotes
   if (/[\u201C\u201D\u2018\u2019]/.test(text)) {
     text = text.replace(/[\u201C\u201D]/g, '"').replace(/[\u2018\u2019]/g, "'");
-    fixes.push('Smart quotes fixed');
+    fixes.push('Fixed smart quotes');
   }
 
-  // 3. Remove trailing commas before } or ]
-  const withoutTrailing = text.replace(/,\s*([}\]])/g, '');
+  const noComments = text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+  if (noComments !== text) {
+    text = noComments;
+    fixes.push('Removed comments');
+  }
+
+  const withoutTrailing = text.replace(/,\s*([}\]])/g, '$1');
   if (withoutTrailing !== text) {
     text = withoutTrailing;
-    fixes.push('Trailing commas removed');
+    fixes.push('Removed trailing commas');
   }
 
-  // 4. Replace single-quoted keys/values with double quotes
-  const doubleQuoted = text.replace(/'([^'\\]*(\\.[^'\\]*)*)'/g, '""');
+  const doubleQuoted = text.replace(/'([^'\\]*(\\.[^'\\]*)*)'/g, '"$1"');
   if (doubleQuoted !== text) {
     text = doubleQuoted;
-    fixes.push('Single quotes converted to double quotes');
+    fixes.push('Converted single quotes');
   }
 
-  // 5. Quote unquoted object keys
-  const quotedKeys = text.replace(/([{,]\s*)([a-zA-Z_$][a-zA-Z0-9_$]*)(\s*:)/g, '""');
+  const quotedKeys = text.replace(/([{,]\s*)([a-zA-Z_$][a-zA-Z0-9_$-]*)(\s*:)/g, '$1"$2"$3');
   if (quotedKeys !== text) {
     text = quotedKeys;
-    fixes.push('Unquoted keys wrapped in double quotes');
+    fixes.push('Quoted object keys');
   }
 
   try {
