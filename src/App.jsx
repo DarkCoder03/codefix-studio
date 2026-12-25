@@ -19,6 +19,7 @@ import {
   Minimize2,
   Copy,
   Download,
+  Upload,
   Check,
   AlertTriangle,
   ChevronDown,
@@ -26,6 +27,7 @@ import {
   Eye,
   EyeOff,
   ArrowLeftRight,
+  FolderUp,
 } from 'lucide-react';
 import {
   DEFAULT_EXT,
@@ -51,6 +53,26 @@ const RAIL_ITEMS = [
 
 const ALL_EXTS = ['json', 'cpp', 'js', 'py', 'java', 'html', 'css', 'csv', 'yaml', 'sql', 'env', 'txt'];
 
+const EXT_TO_MODE = {
+  json: 'json',
+  js: 'loops',
+  jsx: 'loops',
+  ts: 'loops',
+  tsx: 'loops',
+  cpp: 'loops',
+  cc: 'loops',
+  py: 'loops',
+  java: 'loops',
+  html: 'html',
+  htm: 'html',
+  css: 'css',
+  csv: 'csv',
+  yaml: 'yaml',
+  yml: 'yaml',
+  sql: 'sql',
+  env: 'env',
+};
+
 const TOKEN_VAR = {
   key: 'var(--tok-key)',
   string: 'var(--tok-string)',
@@ -71,7 +93,7 @@ function getSavedTheme() {
 
 export default function App() {
   const [theme, setTheme] = useState(getSavedTheme);
-  const [railExpanded, setRailExpanded] = useState(false);
+  const [railExpanded, setRailExpanded] = useState(true);
   const [mode, setMode] = useState('json');
   const [loopLang, setLoopLang] = useState('JS');
   const [extOverride, setExtOverride] = useState('');
@@ -79,8 +101,10 @@ export default function App() {
   const [checkSchema, setCheckSchema] = useState(false);
   const [maskSecrets, setMaskSecrets] = useState(false);
   const [viewMode, setViewMode] = useState('split');
-  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [typeFilter, setTypeFilter] = useState('ALL');
+  const [isDragging, setIsDragging] = useState(false);
+  const [sourceFileName, setSourceFileName] = useState('');
 
   const [input, setInput] = useState(SAMPLES.json);
   const [output, setOutput] = useState('');
@@ -91,6 +115,7 @@ export default function App() {
   const [toast, setToast] = useState('');
 
   const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
   const toastTimerRef = useRef(null);
   const activeExt = extOverride || (mode === 'loops' ? LOOP_EXT[loopLang] : DEFAULT_EXT[mode] || 'txt');
 
@@ -112,7 +137,7 @@ export default function App() {
   const notify = (msg) => {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(''), 1900);
+    toastTimerRef.current = setTimeout(() => setToast(''), 1800);
   };
 
   const runFix = (targetMode = mode, text = input, opts = {}) => {
@@ -139,11 +164,41 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const handleFileImport = async (file) => {
+    if (!file) return;
+    if (file.size > 1024 * 1024) {
+      notify('File limit is 1 MB');
+      return;
+    }
+    const text = await file.text();
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const nextMode = EXT_TO_MODE[ext] || mode;
+    const nextLang =
+      ext === 'cpp' || ext === 'cc'
+        ? 'CPP'
+        : ext === 'py'
+        ? 'PY'
+        : ext === 'java'
+        ? 'JAVA'
+        : ext === 'js' || ext === 'jsx'
+        ? 'JS'
+        : loopLang;
+
+    setSourceFileName(file.name.replace(/\.[^.]+$/, '') || 'codefix');
+    setMode(nextMode);
+    if (nextMode === 'loops') setLoopLang(nextLang);
+    setExtOverride(ALL_EXTS.includes(ext) ? ext : '');
+    setInput(text);
+    runFix(nextMode, text, { loopLang: nextLang });
+    notify(`Imported ${file.name}`);
+  };
+
   const handlePaste = (e) => {
     if (!autoFixOnPaste) return;
     const pasted = e.clipboardData?.getData('text');
     if (typeof pasted === 'string' && pasted.length > 0) {
       e.preventDefault();
+      setSourceFileName('');
       setInput(pasted);
       runFix(mode, pasted);
       return;
@@ -157,6 +212,7 @@ export default function App() {
   const switchMode = (nextMode) => {
     setMode(nextMode);
     setExtOverride('');
+    setSourceFileName('');
     setTypeFilter('ALL');
     const sample = nextMode === 'loops' ? SAMPLES.loops[loopLang] : SAMPLES[nextMode] || '';
     setInput(sample);
@@ -174,7 +230,7 @@ export default function App() {
   const handleCsvToJson = () => {
     setOutput(csvToJson(input));
     setExtOverride('json');
-    notify('Converted CSV -> JSON');
+    notify('CSV -> JSON');
   };
 
   const handleJsonToYaml = () => {
@@ -202,9 +258,9 @@ export default function App() {
       };
       setOutput(toYaml(parsed));
       setExtOverride('yaml');
-      notify('Converted JSON -> YAML');
+      notify('JSON -> YAML');
     } catch {
-      notify('Invalid JSON for YAML conversion');
+      notify('Invalid JSON');
     }
   };
 
@@ -212,9 +268,9 @@ export default function App() {
     if (mode === 'json') {
       try {
         setOutput(JSON.stringify(JSON.parse(output || input)));
-        notify('Minified JSON');
+        notify('Minified');
       } catch {
-        notify('Fix JSON errors first');
+        notify('Fix JSON first');
       }
       return;
     }
@@ -230,12 +286,12 @@ export default function App() {
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(prefix + output);
-        notify(withReport ? 'Copied with report' : 'Copied output');
+        notify(withReport ? 'Copied w/ report' : 'Copied');
       } else {
-        throw new Error('Clipboard API unavailable');
+        throw new Error('Clipboard unavailable');
       }
     } catch {
-      notify('Clipboard blocked - select output manually');
+      notify('Clipboard blocked');
     }
   };
 
@@ -245,16 +301,16 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `codefix.${activeExt}`;
+    a.download = `${sourceFileName || 'codefix'}-fixed.${activeExt}`;
     a.click();
     URL.revokeObjectURL(url);
-    notify(`Downloaded codefix.${activeExt}`);
+    notify(`Downloaded ${sourceFileName || 'codefix'}-fixed.${activeExt}`);
   };
 
   const jumpAndPulse = (line) => {
     setPulseLine(null);
     requestAnimationFrame(() => setPulseLine(line));
-    setTimeout(() => setPulseLine(null), 1500);
+    setTimeout(() => setPulseLine(null), 1300);
     if (!inputRef.current) return;
     const lines = input.split('\n');
     const start = lines.slice(0, Math.max(0, line - 1)).reduce((acc, l) => acc + l.length + 1, 0);
@@ -297,7 +353,7 @@ export default function App() {
   const summaryText = useMemo(() => {
     if (!fixes.length) return '0 fixed';
     const counts = fixes.reduce((acc, f) => ({ ...acc, [f.type]: (acc[f.type] || 0) + 1 }), {});
-    return `${fixes.length} fixed: ${Object.entries(counts)
+    return `${fixes.length} fixed · ${Object.entries(counts)
       .map(([k, v]) => `${v} ${k.toLowerCase()}`)
       .join(', ')}`;
   }, [fixes]);
@@ -305,20 +361,21 @@ export default function App() {
   return (
     <div
       data-theme={theme}
-      className="min-h-screen flex overflow-hidden"
+      className="h-screen flex overflow-hidden select-none sm:select-auto"
       style={{ background: 'var(--bg-app)', color: 'var(--text-primary)' }}
     >
+      {/* Expanded-by-default Left Sidebar */}
       <aside
-        className={`${railExpanded ? 'w-48' : 'w-14'} shrink-0 flex flex-col transition-all duration-150`}
+        className={`${railExpanded ? 'w-52' : 'w-14'} shrink-0 flex flex-col transition-all duration-150`}
         style={{ background: 'var(--bg-sidebar)', borderRight: '1px solid var(--border-subtle)' }}
       >
         <div
-          className="h-12 px-3 flex items-center justify-between"
+          className="h-11 px-3 flex items-center justify-between"
           style={{ borderBottom: '1px solid var(--border-subtle)' }}
         >
           {railExpanded && (
             <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-              Tools
+              Workbench
             </span>
           )}
           <button
@@ -326,9 +383,9 @@ export default function App() {
             onClick={() => setRailExpanded((v) => !v)}
             aria-label="Toggle sidebar"
             className="p-1.5 rounded-md cursor-pointer"
-            style={{ color: 'var(--text-muted)' }}
+            style={{ color: 'var(--text-muted)', background: 'var(--bg-elevated)' }}
           >
-            {railExpanded ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
+            {railExpanded ? <PanelLeftClose className="w-3.5 h-3.5" /> : <PanelLeftOpen className="w-3.5 h-3.5" />}
           </button>
         </div>
 
@@ -341,7 +398,6 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => switchMode(item.id)}
-                title={item.label}
                 className="relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-xs font-medium cursor-pointer"
                 style={{
                   background: active ? 'var(--accent-soft)' : 'transparent',
@@ -361,45 +417,49 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-1.5 space-y-1" style={{ borderTop: '1px solid var(--border-subtle)' }}>
-          <button
-            type="button"
-            onClick={() => {
-              const s = mode === 'loops' ? SAMPLES.loops[loopLang] : SAMPLES[mode] || '';
-              setInput(s);
-              runFix(mode, s);
-            }}
-            title="Load sample"
-            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-xs cursor-pointer"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <FileText className="w-4 h-4 shrink-0" />
-            {railExpanded && <span>Sample</span>}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setInput('');
-              setOutput('');
-              setFixes([]);
-              setSchemaIssues([]);
-              setError(null);
-            }}
-            title="Clear"
-            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-xs cursor-pointer"
-            style={{ color: 'var(--diff-del-text)' }}
-          >
-            <Trash2 className="w-4 h-4 shrink-0" />
-            {railExpanded && <span>Clear</span>}
-          </button>
+        <div className="p-2 space-y-1.5" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const s = mode === 'loops' ? SAMPLES.loops[loopLang] : SAMPLES[mode] || '';
+                setSourceFileName('');
+                setInput(s);
+                runFix(mode, s);
+              }}
+              className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md text-xs cursor-pointer"
+              style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' }}
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+              {railExpanded && <span>Sample</span>}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setInput('');
+                setOutput('');
+                setFixes([]);
+                setSchemaIssues([]);
+                setError(null);
+                setSourceFileName('');
+              }}
+              className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md text-xs cursor-pointer"
+              style={{ background: 'var(--diff-del-bg)', color: 'var(--diff-del-text)' }}
+              title="Clear"
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              {railExpanded && <span>Clear</span>}
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
             aria-label="Toggle theme"
-            className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-xs cursor-pointer"
+            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer"
             style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}
           >
-            {railExpanded && <span className="font-medium">{theme === 'dark' ? 'Dark' : 'Light'}</span>}
+            {railExpanded && <span className="font-medium">{theme === 'dark' ? 'Dark Mode' : 'Light Mode'}</span>}
             <span
               className="relative inline-flex h-5 w-9 items-center rounded-full"
               style={{ background: theme === 'dark' ? 'var(--accent)' : 'var(--border-strong)' }}
@@ -416,6 +476,7 @@ export default function App() {
         </div>
       </aside>
 
+      {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
         <header
           className="h-12 px-3.5 flex items-center justify-between gap-2"
@@ -439,6 +500,26 @@ export default function App() {
             >
               <Minimize2 className="w-3.5 h-3.5" /> Minify
             </button>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,.js,.jsx,.ts,.tsx,.cpp,.cc,.py,.java,.html,.htm,.css,.csv,.yaml,.yml,.sql,.env,.txt"
+              className="hidden"
+              onChange={(e) => {
+                handleFileImport(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium cursor-pointer"
+              style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}
+            >
+              <Upload className="w-3.5 h-3.5" /> Import File
+            </button>
+
             <div
               className="hidden md:flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-code"
               style={{ background: 'var(--bg-app)', border: '1px solid var(--border-subtle)', color: 'var(--accent-hover)' }}
@@ -525,7 +606,8 @@ export default function App() {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer"
               style={{ background: 'var(--accent-soft)', border: '1px solid var(--accent)', color: 'var(--accent-hover)' }}
             >
-              <Download className="w-3.5 h-3.5" /> Download .{activeExt}
+              <Download className="w-3.5 h-3.5" />
+              {sourceFileName ? `${sourceFileName}-fixed.${activeExt}` : `Download .${activeExt}`}
             </button>
           </div>
         </header>
@@ -589,20 +671,57 @@ export default function App() {
               )}
             </div>
             <span className="text-[11px] font-code" style={{ color: 'var(--text-muted)' }}>
+              {sourceFileName ? `${sourceFileName}.${activeExt} · ` : ''}
               {inputLines.length}L · {input.length}C
             </span>
           </div>
         )}
 
         {viewMode === 'split' ? (
-          <div className="flex-1 grid grid-cols-1 md:grid-cols-2 min-h-[calc(100vh-132px)]">
-            <section className="flex flex-col" style={{ borderRight: '1px solid var(--border-subtle)' }}>
+          <div className="flex-1 grid grid-cols-1 md:grid-cols-2 min-h-0">
+            <section
+              className="relative flex flex-col min-h-0"
+              style={{ borderRight: '1px solid var(--border-subtle)' }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (!isDragging) setIsDragging(true);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) setIsDragging(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                handleFileImport(e.dataTransfer.files?.[0]);
+              }}
+            >
+              {isDragging && (
+                <div
+                  className="absolute inset-2 z-20 rounded-xl flex flex-col items-center justify-center gap-2 pointer-events-none"
+                  style={{
+                    background: 'var(--bg-surface)',
+                    border: '2px dashed var(--accent)',
+                    color: 'var(--accent-hover)',
+                  }}
+                >
+                  <FolderUp className="w-6 h-6" />
+                  <span className="text-xs font-medium">Drop a small code/data file to auto-fix</span>
+                </div>
+              )}
+
               <div
                 className="h-8 px-3 flex items-center justify-between text-[11px] font-code"
                 style={{ background: 'var(--bg-surface)', borderBottom: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}
               >
                 <span>INPUT · {mode.toUpperCase()}</span>
-                <span>{inputLines.length} lines</span>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="hover:underline cursor-pointer"
+                  style={{ color: 'var(--accent-hover)' }}
+                >
+                  Drop or import file
+                </button>
               </div>
               <div className="flex-1 flex overflow-auto font-code text-[13px] leading-6">
                 <div
@@ -638,7 +757,7 @@ export default function App() {
               </div>
             </section>
 
-            <section className="flex flex-col" style={{ background: 'var(--bg-surface)' }}>
+            <section className="flex flex-col min-h-0" style={{ background: 'var(--bg-surface)' }}>
               <div
                 className="h-8 px-3 flex items-center justify-between text-[11px] font-code"
                 style={{ borderBottom: '1px solid var(--border-subtle)', color: 'var(--diff-add-text)' }}
@@ -700,7 +819,7 @@ export default function App() {
                   {row.left}
                 </div>
                 <div
-                  className={`px-3 py-0.5 whitespace-pre overflow-x-auto ${row.changed ? '' : ''}`}
+                  className="px-3 py-0.5 whitespace-pre overflow-x-auto"
                   style={{
                     background: row.changed ? 'var(--diff-add-bg)' : 'transparent',
                     color: row.changed ? 'var(--diff-add-text)' : 'var(--text-primary)',
@@ -736,7 +855,10 @@ export default function App() {
                     <button
                       key={t}
                       type="button"
-                      onClick={() => setTypeFilter(t)}
+                      onClick={() => {
+                        setTypeFilter(t);
+                        setDrawerOpen(true);
+                      }}
                       className="px-2 py-0.5 rounded-full text-[10px] cursor-pointer"
                       style={{
                         background: typeFilter === t ? 'var(--accent-soft)' : 'var(--bg-elevated)',
